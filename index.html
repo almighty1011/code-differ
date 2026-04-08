@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>代码差异对比工具</title>
+  <script src="https://cdn.jsdelivr.net/npm/diff@5.2.0/dist/diff.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #242736;
+      --border: #2e3348;
+      --text: #e2e4f0;
+      --text-muted: #7b80a0;
+      --accent: #6c7aff;
+      --add-bg: #1a3a2a;
+      --add-line: #2a5c3e;
+      --add-text: #4ade80;
+      --del-bg: #3a1a20;
+      --del-line: #5c2a30;
+      --del-text: #f87171;
+      --eq-bg: transparent;
+      --chunk-bg: #1a2035;
+      --chunk-text: #8b9bff;
+      --radius: 8px;
+      --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace;
+      --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    header {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+
+    header h1 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+      color: var(--text);
+    }
+
+    header h1 span {
+      color: var(--accent);
+    }
+
+    .badge {
+      background: var(--accent);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 100px;
+      letter-spacing: 0.5px;
+    }
+
+    /* ── Toolbar ── */
+    .toolbar {
+      padding: 10px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 3px;
+    }
+
+    .toolbar-group button {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-family: var(--font-ui);
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+
+    .toolbar-group button:hover { color: var(--text); background: var(--surface2); }
+    .toolbar-group button.active { background: var(--accent); color: #fff; }
+
+    .toolbar-sep { width: 1px; height: 24px; background: var(--border); }
+
+    .btn {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 14px;
+      border-radius: var(--radius);
+      font-size: 13px;
+      font-family: var(--font-ui);
+      cursor: pointer;
+      transition: all 0.15s;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn.danger:hover { border-color: var(--del-text); color: var(--del-text); }
+
+    .stats {
+      margin-left: auto;
+      display: flex;
+      gap: 16px;
+      font-size: 13px;
+    }
+    .stat { display: flex; align-items: center; gap: 5px; }
+    .stat-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .stat-dot.add { background: var(--add-text); }
+    .stat-dot.del { background: var(--del-text); }
+
+    /* ── Main layout ── */
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Input pane ── */
+    .input-pane {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .editor-wrap {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+    }
+    .editor-wrap:last-child { border-right: none; }
+
+    .editor-label {
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .editor-label .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+    }
+    .editor-label .dot.original { background: var(--del-text); }
+    .editor-label .dot.modified { background: var(--add-text); }
+
+    textarea {
+      background: var(--surface);
+      color: var(--text);
+      border: none;
+      outline: none;
+      resize: none;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.6;
+      padding: 14px;
+      height: 220px;
+      width: 100%;
+      tab-size: 2;
+    }
+    textarea::placeholder { color: var(--text-muted); opacity: 0.6; }
+    textarea:focus { background: var(--surface2); }
+
+    /* ── Diff output ── */
+    .diff-pane {
+      flex: 1;
+      overflow: auto;
+      background: var(--bg);
+    }
+
+    .diff-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 200px;
+      color: var(--text-muted);
+      font-size: 14px;
+      gap: 8px;
+    }
+    .diff-empty svg { opacity: 0.3; }
+
+    /* ── Side-by-side view ── */
+    .diff-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      min-width: 0;
+    }
+
+    .diff-split-col {
+      border-right: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .diff-split-col:last-child { border-right: none; }
+
+    .diff-col-header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      padding: 6px 14px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .diff-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .diff-table tr { transition: background 0.05s; }
+
+    .diff-table td {
+      padding: 0;
+      vertical-align: top;
+      white-space: pre;
+    }
+
+    .ln {
+      color: var(--text-muted);
+      text-align: right;
+      padding: 0 10px;
+      user-select: none;
+      min-width: 44px;
+      font-size: 11px;
+      border-right: 1px solid var(--border);
+      opacity: 0.5;
+    }
+
+    .sign {
+      padding: 0 6px;
+      font-weight: 700;
+      user-select: none;
+      min-width: 20px;
+    }
+
+    .code {
+      padding: 0 14px 0 6px;
+      width: 100%;
+    }
+
+    /* row types */
+    tr.add { background: var(--add-bg); }
+    tr.add .sign { color: var(--add-text); }
+    tr.add .ln { border-color: var(--add-line); }
+
+    tr.del { background: var(--del-bg); }
+    tr.del .sign { color: var(--del-text); }
+    tr.del .ln { border-color: var(--del-line); }
+
+    tr.chunk { background: var(--chunk-bg); }
+    tr.chunk td { color: var(--chunk-text); padding: 4px 14px; font-style: italic; font-size: 12px; }
+
+    /* inline char highlights */
+    .ins-char { background: #2d6a46; border-radius: 2px; }
+    .del-char { background: #7a2a32; border-radius: 2px; text-decoration: line-through; }
+
+    /* ── Unified view ── */
+    .diff-unified .diff-table { width: 100%; }
+
+    /* ── Scrollbar ── */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    /* ── Resizable input pane ── */
+    .resize-handle {
+      height: 5px;
+      background: var(--border);
+      cursor: ns-resize;
+      flex-shrink: 0;
+      transition: background 0.15s;
+    }
+    .resize-handle:hover { background: var(--accent); }
+
+    @media (max-width: 640px) {
+      .input-pane { grid-template-columns: 1fr; }
+      .editor-wrap { border-right: none; border-bottom: 1px solid var(--border); }
+      .diff-split { grid-template-columns: 1fr; }
+      .stats { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1><span>Diff</span> Viewer</h1>
+  <span class="badge">代码差异对比</span>
+</header>
+
+<div class="toolbar">
+  <!-- View mode -->
+  <div class="toolbar-group">
+    <button id="btn-split" class="active" onclick="setView('split')">⬛ 并排视图</button>
+    <button id="btn-unified" onclick="setView('unified')">☰ 统一视图</button>
+  </div>
+
+  <div class="toolbar-sep"></div>
+
+  <!-- Diff granularity -->
+  <div class="toolbar-group">
+    <button id="btn-line" class="active" onclick="setGranularity('line')">按行</button>
+    <button id="btn-word" onclick="setGranularity('word')">按词</button>
+    <button id="btn-char" onclick="setGranularity('char')">按字符</button>
+  </div>
+
+  <div class="toolbar-sep"></div>
+
+  <button class="btn" onclick="loadExample()">📄 示例</button>
+  <button class="btn" onclick="swapPanels()">⇄ 互换</button>
+  <button class="btn danger" onclick="clearAll()">✕ 清空</button>
+
+  <!-- Stats -->
+  <div class="stats">
+    <span class="stat"><span class="stat-dot add"></span><span id="stat-add">0 新增</span></span>
+    <span class="stat"><span class="stat-dot del"></span><span id="stat-del">0 删除</span></span>
+  </div>
+</div>
+
+<main>
+  <!-- Input editors -->
+  <div class="input-pane" id="input-pane">
+    <div class="editor-wrap">
+      <div class="editor-label">
+        <span class="dot original"></span>原始版本 (Original)
+      </div>
+      <textarea id="left" placeholder="粘贴原始代码或文本…" spellcheck="false"></textarea>
+    </div>
+    <div class="editor-wrap">
+      <div class="editor-label">
+        <span class="dot modified"></span>修改版本 (Modified)
+      </div>
+      <textarea id="right" placeholder="粘贴修改后的代码或文本…" spellcheck="false"></textarea>
+    </div>
+  </div>
+
+  <div class="resize-handle" id="resize-handle"></div>
+
+  <!-- Diff output -->
+  <div class="diff-pane" id="diff-pane">
+    <div class="diff-empty" id="diff-empty">
+      <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="3" width="8" height="18" rx="1"/>
+        <rect x="13" y="3" width="8" height="18" rx="1"/>
+        <path d="M7 8h0M7 12h0M7 16h0M17 8h0M17 12h0M17 16h0" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      在上方输入两段文本，差异将实时显示
+    </div>
+    <div id="diff-output" style="display:none;"></div>
+  </div>
+</main>
+
+<script>
+  // ── State ──
+  let viewMode = 'split';          // 'split' | 'unified'
+  let granularity = 'line';        // 'line' | 'word' | 'char'
+
+  const leftEl  = document.getElementById('left');
+  const rightEl = document.getElementById('right');
+  const outEl   = document.getElementById('diff-output');
+  const emptyEl = document.getElementById('diff-empty');
+
+  // ── Real-time diff on input ──
+  let debounceTimer;
+  [leftEl, rightEl].forEach(el => {
+    el.addEventListener('input', () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(renderDiff, 120);
+    });
+  });
+
+  // ── View / granularity toggles ──
+  function setView(mode) {
+    viewMode = mode;
+    document.getElementById('btn-split').classList.toggle('active', mode === 'split');
+    document.getElementById('btn-unified').classList.toggle('active', mode === 'unified');
+    renderDiff();
+  }
+
+  function setGranularity(g) {
+    granularity = g;
+    ['line','word','char'].forEach(k =>
+      document.getElementById('btn-' + k).classList.toggle('active', k === g)
+    );
+    renderDiff();
+  }
+
+  // ── Core diff renderer ──
+  function renderDiff() {
+    const oldText = leftEl.value;
+    const newText = rightEl.value;
+
+    if (!oldText && !newText) {
+      outEl.style.display = 'none';
+      emptyEl.style.display = 'flex';
+      updateStats(0, 0);
+      return;
+    }
+
+    outEl.style.display = 'block';
+    emptyEl.style.display = 'none';
+
+    if (viewMode === 'split') {
+      renderSplit(oldText, newText);
+    } else {
+      renderUnified(oldText, newText);
+    }
+  }
+
+  // ── Compute line-level diff ──
+  function computeLineDiff(oldText, newText) {
+    return Diff.diffLines(oldText, newText, { newlineIsToken: false });
+  }
+
+  // ── Inline char/word highlighting for changed lines ──
+  function inlineDiff(oldLine, newLine) {
+    let parts;
+    if (granularity === 'char') {
+      parts = Diff.diffChars(oldLine, newLine);
+    } else {
+      parts = Diff.diffWordsWithSpace(oldLine, newLine);
+    }
+
+    let oldHtml = '', newHtml = '';
+    parts.forEach(p => {
+      const esc = escHtml(p.value);
+      if (p.added)   { newHtml += `<span class="ins-char">${esc}</span>`; }
+      else if (p.removed) { oldHtml += `<span class="del-char">${esc}</span>`; }
+      else { oldHtml += esc; newHtml += esc; }
+    });
+    return { oldHtml, newHtml };
+  }
+
+  function escHtml(s) {
+    return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // ── Split (side-by-side) view ──
+  function renderSplit(oldText, newText) {
+    const chunks = computeLineDiff(oldText, newText);
+
+    // Build aligned rows: each row = { left: {type,ln,html}, right: {type,ln,html} }
+    const leftRows = [];
+    const rightRows = [];
+
+    let oldLn = 1, newLn = 1;
+
+    // Collect paired del/add chunks for inline diffing
+    let i = 0;
+    while (i < chunks.length) {
+      const chunk = chunks[i];
+      const lines = splitLines(chunk.value);
+
+      if (!chunk.added && !chunk.removed) {
+        // equal
+        lines.forEach(ln => {
+          leftRows.push({ type: 'eq', ln: oldLn++, html: escHtml(ln) });
+          rightRows.push({ type: 'eq', ln: newLn++, html: escHtml(ln) });
+        });
+        i++;
+      } else if (chunk.removed) {
+        // Look ahead for matching added chunk
+        const nextChunk = chunks[i + 1];
+        const addLines = (nextChunk && nextChunk.added) ? splitLines(nextChunk.value) : [];
+        const delLines = lines;
+        const pairLen = Math.min(delLines.length, addLines.length);
+
+        for (let k = 0; k < pairLen; k++) {
+          let leftHtml, rightHtml;
+          if (granularity !== 'line') {
+            const { oldHtml, newHtml } = inlineDiff(delLines[k], addLines[k]);
+            leftHtml = oldHtml; rightHtml = newHtml;
+          } else {
+            leftHtml = escHtml(delLines[k]);
+            rightHtml = escHtml(addLines[k]);
+          }
+          leftRows.push({ type: 'del', ln: oldLn++, html: leftHtml });
+          rightRows.push({ type: 'add', ln: newLn++, html: rightHtml });
+        }
+        // remaining del lines (no pair)
+        for (let k = pairLen; k < delLines.length; k++) {
+          leftRows.push({ type: 'del', ln: oldLn++, html: escHtml(delLines[k]) });
+          rightRows.push({ type: 'empty', ln: null, html: '' });
+        }
+        // remaining add lines (no pair)
+        for (let k = pairLen; k < addLines.length; k++) {
+          leftRows.push({ type: 'empty', ln: null, html: '' });
+          rightRows.push({ type: 'add', ln: newLn++, html: escHtml(addLines[k]) });
+        }
+        i += nextChunk && nextChunk.added ? 2 : 1;
+      } else {
+        // pure added (no preceding del)
+        lines.forEach(ln => {
+          leftRows.push({ type: 'empty', ln: null, html: '' });
+          rightRows.push({ type: 'add', ln: newLn++, html: escHtml(ln) });
+        });
+        i++;
+      }
+    }
+
+    // Count stats
+    let adds = 0, dels = 0;
+    rightRows.forEach(r => { if (r.type === 'add') adds++; });
+    leftRows.forEach(r => { if (r.type === 'del') dels++; });
+    updateStats(adds, dels);
+
+    // Render
+    const buildTable = (rows, side) => {
+      let html = `<table class="diff-table">`;
+      rows.forEach(row => {
+        if (row.type === 'empty') {
+          html += `<tr class="eq" style="background:#111318;opacity:.4"><td class="ln"></td><td class="sign"></td><td class="code"> </td></tr>`;
+          return;
+        }
+        const sign = row.type === 'add' ? '+' : row.type === 'del' ? '−' : ' ';
+        const cls  = row.type === 'add' ? 'add' : row.type === 'del' ? 'del' : 'eq';
+        html += `<tr class="${cls}">
+          <td class="ln">${row.ln ?? ''}</td>
+          <td class="sign">${sign}</td>
+          <td class="code">${row.html || ' '}</td>
+        </tr>`;
+      });
+      html += '</table>';
+      return html;
+    };
+
+    outEl.className = 'diff-split';
+    outEl.innerHTML = `
+      <div class="diff-split-col">
+        <div class="diff-col-header">原始版本</div>
+        ${buildTable(leftRows, 'left')}
+      </div>
+      <div class="diff-split-col">
+        <div class="diff-col-header">修改版本</div>
+        ${buildTable(rightRows, 'right')}
+      </div>
+    `;
+  }
+
+  // ── Unified view ──
+  function renderUnified(oldText, newText) {
+    const chunks = computeLineDiff(oldText, newText);
+    let html = `<div class="diff-unified"><table class="diff-table">`;
+
+    let oldLn = 1, newLn = 1;
+    let adds = 0, dels = 0;
+
+    let i = 0;
+    while (i < chunks.length) {
+      const chunk = chunks[i];
+      const lines = splitLines(chunk.value);
+
+      if (!chunk.added && !chunk.removed) {
+        lines.forEach(ln => {
+          html += row('eq', oldLn, newLn, ' ', escHtml(ln));
+          oldLn++; newLn++;
+        });
+        i++;
+      } else if (chunk.removed) {
+        const nextChunk = chunks[i + 1];
+        const addLines = (nextChunk && nextChunk.added) ? splitLines(nextChunk.value) : [];
+        const delLines = lines;
+        const pairLen = Math.min(delLines.length, addLines.length);
+
+        for (let k = 0; k < delLines.length; k++) {
+          let lineHtml = escHtml(delLines[k]);
+          if (k < pairLen && granularity !== 'line') {
+            lineHtml = inlineDiff(delLines[k], addLines[k]).oldHtml;
+          }
+          html += row('del', oldLn++, null, '−', lineHtml);
+          dels++;
+        }
+        for (let k = 0; k < addLines.length; k++) {
+          let lineHtml = escHtml(addLines[k]);
+          if (k < pairLen && granularity !== 'line') {
+            lineHtml = inlineDiff(delLines[k] || '', addLines[k]).newHtml;
+          }
+          html += row('add', null, newLn++, '+', lineHtml);
+          adds++;
+        }
+        i += nextChunk && nextChunk.added ? 2 : 1;
+      } else {
+        lines.forEach(ln => {
+          html += row('add', null, newLn++, '+', escHtml(ln));
+          adds++;
+        });
+        i++;
+      }
+    }
+
+    html += '</table></div>';
+    updateStats(adds, dels);
+    outEl.className = '';
+    outEl.innerHTML = html;
+  }
+
+  function row(type, oldLn, newLn, sign, codeHtml) {
+    const cls = type === 'add' ? 'add' : type === 'del' ? 'del' : 'eq';
+    return `<tr class="${cls}">
+      <td class="ln" style="min-width:38px">${oldLn ?? ''}</td>
+      <td class="ln" style="min-width:38px">${newLn ?? ''}</td>
+      <td class="sign">${sign}</td>
+      <td class="code">${codeHtml || ' '}</td>
+    </tr>`;
+  }
+
+  // ── Helpers ──
+  function splitLines(text) {
+    // Split on newlines but keep empty trailing line if text ends with \n
+    const lines = text.split('\n');
+    // Remove last empty element caused by trailing \n (it's accounted for in next chunk)
+    if (lines[lines.length - 1] === '') lines.pop();
+    return lines;
+  }
+
+  function updateStats(adds, dels) {
+    document.getElementById('stat-add').textContent = `+${adds} 新增`;
+    document.getElementById('stat-del').textContent = `−${dels} 删除`;
+  }
+
+  // ── Actions ──
+  function swapPanels() {
+    const tmp = leftEl.value;
+    leftEl.value = rightEl.value;
+    rightEl.value = tmp;
+    renderDiff();
+  }
+
+  function clearAll() {
+    leftEl.value = '';
+    rightEl.value = '';
+    renderDiff();
+  }
+
+  function loadExample() {
+    leftEl.value = `function greet(name) {
+  console.log("Hello, " + name);
+  return true;
+}
+
+const users = ["Alice", "Bob", "Charlie"];
+
+users.forEach(user => {
+  greet(user);
+});
+
+// Old utility
+function add(a, b) {
+  return a + b;
+}`;
+
+    rightEl.value = `function greet(name, greeting = "Hello") {
+  console.log(\`\${greeting}, \${name}!\`);
+  return { success: true, name };
+}
+
+const users = ["Alice", "Bob", "Charlie", "Dave"];
+
+for (const user of users) {
+  greet(user);
+}
+
+// Updated utility
+function add(...nums) {
+  return nums.reduce((a, b) => a + b, 0);
+}
+
+function multiply(a, b) {
+  return a * b;
+}`;
+    renderDiff();
+  }
+
+  // ── Resizable input pane ──
+  (function initResize() {
+    const handle = document.getElementById('resize-handle');
+    const pane   = document.getElementById('input-pane');
+    let dragging = false, startY = 0, startH = 0;
+
+    handle.addEventListener('mousedown', e => {
+      dragging = true;
+      startY = e.clientY;
+      startH = pane.offsetHeight;
+      document.body.style.cursor = 'ns-resize';
+      document.body.style.userSelect = 'none';
+    });
+    document.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const delta = e.clientY - startY;
+      const newH = Math.max(80, Math.min(startH + delta, window.innerHeight - 200));
+      pane.style.height = newH + 'px';
+      // sync textarea heights
+      const th = Math.max(40, newH - 30);
+      document.querySelectorAll('textarea').forEach(t => t.style.height = th + 'px');
+    });
+    document.addEventListener('mouseup', () => {
+      if (dragging) {
+        dragging = false;
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+      }
+    });
+  })();
+
+  // ── Init ──
+  renderDiff();
+</script>
+</body>
+</html>
